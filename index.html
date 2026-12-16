@@ -253,7 +253,11 @@ async function pull(silent){
     lastSync = new Date(); syncErr="";
     if(!r.data) queueSave(0);
     setSync(); render();
-  }catch(e){ syncErr = e.message; setSync(); if(!silent) toast("Erreur : "+e.message) }
+  }catch(e){
+    syncErr = e.message; setSync();
+    if(/401/.test(e.message)){ cfg.token=""; store(LS.cfg,cfg); data=null; render(); toast("Jeton refusé : vérifie-le et colle-le à nouveau"); return }
+    if(!silent) toast("Erreur : "+e.message)
+  }
 }
 
 function queueSave(delay=900){
@@ -326,6 +330,7 @@ function setTaskStatus(t,s){t.status=s;t.doneAt=s==="fait"?nowIso():"";if(t.bloc
 
 /* ---------- views ---------- */
 function render(){
+  document.querySelector(".fab").style.display = cfg.token && data ? "" : "none";
   if(!cfg.token){renderSetup();return}
   if(!data){document.getElementById("main").innerHTML=`<p class="muted">Chargement…</p>`;return}
   document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.view===ui.view&&!ui.block));
@@ -502,6 +507,7 @@ function settingsModal(){
 function renderSetup(){
   document.getElementById("main").innerHTML=`<div class="setup card pad"><h2>Connexion à tes données</h2>
   <p class="small">Tes projets sont stockés dans un dépôt GitHub privé. Colle ici ton jeton d'accès (à faire une fois par appareil).</p>
+  ${syncErr?`<p class="small" style="color:var(--danger)">Dernière tentative : ${esc(syncErr)}</p>`:""}
   <label class="f">Jeton GitHub (fine-grained, accès Contents en lecture/écriture sur le dépôt de données)</label><input class="input" id="suTok" type="password" autocomplete="off" placeholder="github_pat_…">
   <label class="f">Propriétaire</label><input class="input" id="suOwner" value="${esc(cfg.owner)}">
   <label class="f">Dépôt de données</label><input class="input" id="suRepo" value="${esc(cfg.repo)}">
