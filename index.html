@@ -52,7 +52,7 @@ h3{font-size:14px;font-weight:600;margin:0 0 8px}
 .stat b{display:block;font-size:24px;font-weight:600;line-height:1.2}
 .stat span{font-size:12.5px;color:var(--muted)}
 .stat.danger b{color:var(--danger)}.stat.warn b{color:var(--warn)}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}.grid2>div{min-width:0}
 .list{display:flex;flex-direction:column}
 .item{display:flex;align-items:center;gap:10px;padding:10px 14px;border-top:1px solid var(--line);cursor:pointer}
 .item:first-child{border-top:0}
@@ -316,7 +316,7 @@ function isArchived(b){return pathOf(b).some(x=>x.status==="terminé")}
 function prioRank(p){return {haute:0,moyenne:1,basse:2}[p]??1}
 function taskSort(a,b){const da=a.status==="fait",db=b.status==="fait";if(da!==db)return da?1:-1;if((a.due||"z")!==(b.due||"z"))return(a.due||"z")<(b.due||"z")?-1:1;return prioRank(a.priority)-prioRank(b.priority)||(a.order??0)-(b.order??0)}
 function isLate(d){return d && d<today()}
-function dueBadge(d,done){if(!d)return"";if(done)return`<span class="badge">${fmtDate(d)}</span>`;if(isLate(d))return`<span class="badge b-danger">En retard · ${fmtDate(d)}</span>`;if(d<=addDays(today(),7))return`<span class="badge b-warn">${d===today()?"Aujourd'hui":fmtDate(d)}</span>`;return`<span class="badge">${fmtDate(d)}</span>`}
+function dueBadge(d,done,prio){if(!d)return"";if(done)return`<span class="badge">${fmtDate(d)}</span>`;if(isLate(d))return`<span class="badge b-danger">En retard · ${fmtDate(d)}</span>`;if(prio==="haute"&&d<=addDays(today(),7))return`<span class="badge b-danger">${d===today()?"Aujourd'hui":fmtDate(d)}</span>`;if(d<=addDays(today(),7))return`<span class="badge b-warn">${d===today()?"Aujourd'hui":fmtDate(d)}</span>`;return`<span class="badge">${fmtDate(d)}</span>`}
 function prioBadge(p){return p==="haute"?`<span class="badge b-danger">Haute</span>`:p==="basse"?`<span class="badge">Basse</span>`:""}
 function statusBadge(s){const c={"en cours":"b-accent","bloqué":"b-warn","fait":"b-ok","en pause":"b-warn","terminé":"b-ok"}[s]||"";return s==="à faire"||s==="actif"?"":`<span class="badge ${c}">${esc(s)}</span>`}
 function scopeMatch(t){if(ui.scope==="all")return true;if(ui.scope.startsWith("sp:"))return t.spaceId===ui.scope.slice(3);const id=ui.scope.slice(2);const ids=new Set([id,...descBlocks(id).map(b=>b.id)]);return ids.has(t.blockId)}
@@ -343,31 +343,32 @@ function render(){
 
 function taskItem(t,showWhere=true){
   const done=t.status==="fait";
-  return `<div class="item" data-a="openTask" data-id="${t.id}"><span class="chk ${done?"on":""}" data-a="toggleTask" data-id="${t.id}"></span><div class="t"><div class="${done?"done-txt":""}">${esc(t.title)}</div>${showWhere?`<div class="sub">${esc(taskWhere(t))}</div>`:""}</div>${statusBadge(t.status)}${prioBadge(t.priority)}${dueBadge(t.due,done)}</div>`;
+  return `<div class="item" data-a="openTask" data-id="${t.id}"><span class="chk ${done?"on":""}" data-a="toggleTask" data-id="${t.id}"></span><div class="t"><div class="${done?"done-txt":""}">${esc(t.title)}</div>${showWhere?`<div class="sub">${esc(taskWhere(t))}</div>`:""}</div>${statusBadge(t.status)}${prioBadge(t.priority)}${dueBadge(t.due,done,t.priority)}</div>`;
 }
 
 function viewHome(){
   const td=today(), wk=addDays(td,7), sleep=data.settings?.sleepDays||30;
   const open=tasks().filter(t=>t.status!=="fait");
   const actives=blocks().filter(b=>b.status==="actif"&&!isArchived(b));
-  const lateT=open.filter(t=>isLate(t.due)).sort(taskSort);
-  const lateB=actives.filter(b=>isLate(b.deadline));
-  const soon=open.filter(t=>t.due&&t.due>=td&&t.due<=wk).sort(taskSort);
-  const soonB=actives.filter(b=>b.deadline&&b.deadline>=td&&b.deadline<=wk);
+  const isCrit=(d,p)=>d&&(isLate(d)||(p==="haute"&&d<=wk));
+  const lateT=open.filter(t=>isCrit(t.due,t.priority)).sort(taskSort);
+  const lateB=actives.filter(b=>isCrit(b.deadline,b.priority));
+  const soon=open.filter(t=>t.due&&t.due>=td&&t.due<=wk&&t.priority!=="haute").sort(taskSort);
+  const soonB=actives.filter(b=>b.deadline&&b.deadline>=td&&b.deadline<=wk&&b.priority!=="haute");
   const leaves=actives.filter(b=>b.nextAction||blockTasksDeep(b.id).length||!blocks().some(c=>c.parentId===b.id));
   const sleeping=leaves.filter(b=>daysSince(lastActivity(b))>=sleep).sort((a,b)=>lastActivity(a)<lastActivity(b)?-1:1);
   const nexts=actives.filter(b=>b.nextAction).sort((a,b)=>prioRank(a.priority)-prioRank(b.priority));
   const inbox=live(data.inbox).sort((a,b)=>a.createdAt<b.createdAt?1:-1);
-  const blk=b=>`<div class="item" data-a="openBlock" data-id="${b.id}"><span class="dot" style="background:${space(b.spaceId)?.color||"#999"}"></span><div class="t"><div>${esc(b.name)}</div><div class="sub">${esc(b.nextAction||space(b.spaceId)?.name||"")}</div></div>${dueBadge(b.deadline)}</div>`;
+  const blk=b=>`<div class="item" data-a="openBlock" data-id="${b.id}"><span class="dot" style="background:${space(b.spaceId)?.color||"#999"}"></span><div class="t"><div>${esc(b.name)}</div><div class="sub">${esc(b.nextAction||space(b.spaceId)?.name||"")}</div></div>${dueBadge(b.deadline,false,b.priority)}</div>`;
   let h=`<div class="stats">
     <div class="card stat"><b>${actives.length}</b><span>Projets actifs</span></div>
     <div class="card stat"><b>${open.length}</b><span>Tâches ouvertes</span></div>
-    <div class="card stat ${lateT.length+lateB.length?"danger":""}"><b>${lateT.length+lateB.length}</b><span>En retard</span></div>
+    <div class="card stat ${lateT.length+lateB.length?"danger":""}"><b>${lateT.length+lateB.length}</b><span>Critique</span></div>
     <div class="card stat ${sleeping.length?"warn":""}"><b>${sleeping.length}</b><span>En sommeil (${sleep} j+)</span></div></div>`;
   if(inbox.length){
     h+=`<h2>Idées à trier <span class="badge b-accent">${inbox.length}</span></h2><div class="card list">`+inbox.map(i=>`<div class="item"><div class="t"><div>${esc(i.text)}</div><div class="sub">${fmtDate(i.createdAt)}</div></div><button class="btn sm" data-a="triage" data-id="${i.id}">Classer</button><button class="x" data-a="delInbox" data-id="${i.id}" aria-label="Supprimer">×</button></div>`).join("")+`</div>`;
   }
-  h+=`<div class="grid2"><div><h2>En retard</h2><div class="card list">${lateB.map(blk).join("")+lateT.map(t=>taskItem(t)).join("")||`<div class="empty">Rien en retard.</div>`}</div>
+  h+=`<div class="grid2"><div><h2 style="color:var(--danger)">Critique</h2><div class="card list" style="border-color:var(--danger)">${lateB.map(blk).join("")+lateT.map(t=>taskItem(t)).join("")||`<div class="empty">Rien de critique.</div>`}</div>
       <h2>À venir · 7 jours</h2><div class="card list">${soonB.map(blk).join("")+soon.map(t=>taskItem(t)).join("")||`<div class="empty">Aucune échéance cette semaine.</div>`}</div></div>
     <div><h2>Prochaines actions</h2><div class="card list">${nexts.map(b=>`<div class="item" data-a="openBlock" data-id="${b.id}"><span class="dot" style="background:${space(b.spaceId)?.color}"></span><div class="t"><div>${esc(b.nextAction)}</div><div class="sub">${esc(blockLabel(b.id))}</div></div>${prioBadge(b.priority)}</div>`).join("")||`<div class="empty">Aucune prochaine action définie.</div>`}</div></div></div>
     <h2>Projets en sommeil</h2><div class="card list">${sleeping.map(b=>`<div class="item" data-a="openBlock" data-id="${b.id}"><span class="dot" style="background:${space(b.spaceId)?.color}"></span><div class="t"><div>${esc(b.name)}</div><div class="sub">${esc(space(b.spaceId)?.name)} · rien depuis ${daysSince(lastActivity(b))} jours</div></div></div>`).join("")||`<div class="empty">Tous les projets actifs ont bougé récemment.</div>`}</div>`;
@@ -376,12 +377,12 @@ function viewHome(){
 
 function treeTask(t,depth){
   const done=t.status==="fait";const subs=subtasks(t.id);const sd=subs.filter(s=>s.status==="fait").length;
-  return `<div class="task-row" data-a="openTask" data-id="${t.id}"><span class="indent" style="width:${depth*18}px"></span><span class="chk ${done?"on":""}" data-a="toggleTask" data-id="${t.id}"></span><span class="tt ${done?"done-txt":""}">${esc(t.title)}</span>${subs.length?`<span class="badge">${sd}/${subs.length}</span>`:""}${statusBadge(t.status)}${prioBadge(t.priority)}${dueBadge(t.due,done)}</div>`;
+  return `<div class="task-row" data-a="openTask" data-id="${t.id}"><span class="indent" style="width:${depth*18}px"></span><span class="chk ${done?"on":""}" data-a="toggleTask" data-id="${t.id}"></span><span class="tt ${done?"done-txt":""}">${esc(t.title)}</span>${subs.length?`<span class="badge">${sd}/${subs.length}</span>`:""}${statusBadge(t.status)}${prioBadge(t.priority)}${dueBadge(t.due,done,t.priority)}</div>`;
 }
 function treeBlock(b,depth){
   const open=ui.open[b.id]!==false;
   const all=blockTasksDeep(b.id).filter(t=>!t.parentId);const dn=all.filter(t=>t.status==="fait").length;
-  let h=`<div class="node"><div class="node-h" data-a="openBlock" data-id="${b.id}"><span class="indent" style="width:${depth*18}px"></span><button class="caret ${open?"open":""}" data-a="fold" data-id="${b.id}" aria-label="Plier">▶</button><span class="name grow">${esc(b.name)}</span>${statusBadge(b.status)}${prioBadge(b.priority)}${dueBadge(b.deadline)}${all.length?`<span class="prog hide-m" title="${dn}/${all.length}"><i style="width:${Math.round(dn/all.length*100)}%"></i></span><span class="small muted">${dn}/${all.length}</span>`:""}</div>`;
+  let h=`<div class="node"><div class="node-h" data-a="openBlock" data-id="${b.id}"><span class="indent" style="width:${depth*18}px"></span><button class="caret ${open?"open":""}" data-a="fold" data-id="${b.id}" aria-label="Plier">▶</button><span class="name grow">${esc(b.name)}</span>${statusBadge(b.status)}${prioBadge(b.priority)}${dueBadge(b.deadline,false,b.priority)}${all.length?`<span class="prog hide-m" title="${dn}/${all.length}"><i style="width:${Math.round(dn/all.length*100)}%"></i></span><span class="small muted">${dn}/${all.length}</span>`:""}</div>`;
   if(open){
     for(const t of directTasks(b.spaceId,b.id)){if(t.status==="fait"&&!ui.showDone)continue;h+=treeTask(t,depth+1)}
     for(const c of childBlocks(b.spaceId,b.id)){if(c.status==="terminé")continue;h+=treeBlock(c,depth+1)}
@@ -409,7 +410,7 @@ function viewKanban(){
     let col=ts.filter(t=>t.status===s).sort(taskSort);
     const more = s==="fait" && col.length>15 ? col.length-15 : 0; if(more) col=col.slice(0,15);
     h+=`<div class="col" data-drop="${s}"><div class="col-h"><span>${s[0].toUpperCase()+s.slice(1)}</span><span class="muted">${ts.filter(t=>t.status===s).length}</span></div>`+
-      col.map(t=>`<div class="kcard" draggable="true" data-drag="${t.id}" data-a="openTask" data-id="${t.id}"><div class="kt ${t.status==="fait"?"done-txt":""}">${esc(t.title)}</div><div class="kf"><span class="small muted" style="width:100%">${esc(taskWhere(t))}</span>${prioBadge(t.priority)}${dueBadge(t.due,t.status==="fait")}<span class="mv">${i>0?`<button data-a="mv" data-id="${t.id}" data-to="${STATUS_T[i-1]}" aria-label="Reculer">‹</button>`:""}${i<3?`<button data-a="mv" data-id="${t.id}" data-to="${STATUS_T[i+1]}" aria-label="Avancer">›</button>`:""}</span></div></div>`).join("")+
+      col.map(t=>`<div class="kcard" draggable="true" data-drag="${t.id}" data-a="openTask" data-id="${t.id}"><div class="kt ${t.status==="fait"?"done-txt":""}">${esc(t.title)}</div><div class="kf"><span class="small muted" style="width:100%">${esc(taskWhere(t))}</span>${prioBadge(t.priority)}${dueBadge(t.due,t.status==="fait",t.priority)}<span class="mv">${i>0?`<button data-a="mv" data-id="${t.id}" data-to="${STATUS_T[i-1]}" aria-label="Reculer">‹</button>`:""}${i<3?`<button data-a="mv" data-id="${t.id}" data-to="${STATUS_T[i+1]}" aria-label="Avancer">›</button>`:""}</span></div></div>`).join("")+
       (more?`<div class="small muted">+ ${more} autres</div>`:"")+`</div>`;
   });
   return h+`</div>`;
