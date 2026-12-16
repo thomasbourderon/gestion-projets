@@ -501,7 +501,7 @@ function triageModal(item){
 function settingsModal(){
   openModal(`<div class="modal-h"><h3 class="grow" style="margin:0">Réglages</h3><button class="x" data-a="close" style="font-size:22px">×</button></div>
   <label class="f">Projet « en sommeil » après (jours sans activité)</label><input class="input" type="number" min="3" id="stSleep" value="${data?.settings?.sleepDays||30}">
-  <label class="f">Espaces</label><div class="card list">${spaces().map(s=>`<div class="item" style="cursor:default"><input type="color" value="${esc(s.color)}" data-a="spColor" data-id="${s.id}" style="width:28px;height:28px;border:0;background:none;padding:0"><input class="input" value="${esc(s.name)}" data-a="spName" data-id="${s.id}"></div>`).join("")}</div>
+  <label class="f">Espaces</label><div class="card list">${spaces().map(s=>`<div class="item" style="cursor:default"><input type="color" value="${esc(s.color)}" data-a="spColor" data-id="${s.id}" style="width:28px;height:28px;border:0;background:none;padding:0"><input class="input" value="${esc(s.name)}" data-a="spName" data-id="${s.id}"><button class="btn sm danger" data-a="delSpace" data-id="${s.id}" title="Supprimer cet espace">Supprimer</button></div>`).join("")}</div>
   <label class="f">Dépôt de données</label><div class="small muted">${esc(cfg.owner)}/${esc(cfg.repo)} · ${esc(cfg.path)}</div>
   <div class="row" style="margin-top:16px"><button class="btn danger" data-a="logout">Oublier le jeton sur cet appareil</button><span class="grow"></span><button class="btn primary" data-a="stSave">OK</button></div>`);
 }
@@ -554,6 +554,14 @@ document.addEventListener("click", e=>{
     case "triage": triageModal(byId(data.inbox,id)); break;
     case "delInbox": {const i=byId(data.inbox,id);i.deleted=true;change(i);break}
     case "trSave": {const i=byId(data.inbox,id);const txt=document.getElementById("trText").value.trim()||i.text;const p=parseDest(document.getElementById("trDest").value);if(document.getElementById("trKind").value==="task")newTask(p.spaceId,p.blockId,txt);else newBlock(p.spaceId,p.blockId,txt);i.deleted=true;touch(i);queueSave();closeModal();break}
+    case "delSpace": {
+      if(spaces().length<=1){toast("Il faut garder au moins un espace");break}
+      const s=space(id);const bs=blocks().filter(x=>x.spaceId===id);const ts=tasks().filter(x=>x.spaceId===id);
+      if(!confirm(`Supprimer l'espace « ${s.name} »${bs.length?`, ses ${bs.length} blocs`:""}${ts.length?` et ses ${ts.length} tâches`:""} ?`))break;
+      for(const x of [s,...bs,...ts]){x.deleted=true;touch(x)}
+      if(ui.scope==="sp:"+id||(ui.scope.startsWith("b:")&&bs.some(x=>"b:"+x.id===ui.scope)))ui.scope="all";
+      if(ui.block&&bs.some(x=>x.id===ui.block))ui.block=null;
+      queueSave();settingsModal();render();break}
     case "stSave": {const v=Math.max(3,+document.getElementById("stSleep").value||30);data.settings={sleepDays:v,updatedAt:nowIso()};queueSave();closeModal();break}
     case "logout": if(confirm("Retirer le jeton de cet appareil ?")){cfg.token="";store(LS.cfg,cfg);closeModal()} break;
     case "suSave": {const tok=document.getElementById("suTok").value.trim();if(!tok){toast("Colle ton jeton");return}cfg.token=tok;cfg.owner=document.getElementById("suOwner").value.trim();cfg.repo=document.getElementById("suRepo").value.trim();store(LS.cfg,cfg);data=null;render();pull();break}
