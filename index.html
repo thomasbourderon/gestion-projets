@@ -244,7 +244,7 @@ const PRIOS=["haute","moyenne","basse"];
 const LBL={"à faire":"À faire","en cours":"En cours","bloqué":"Bloqué","fait":"Fait","actif":"Actif","en pause":"En pause","terminé":"Terminé","haute":"Haute","moyenne":"Moyenne","basse":"Basse"};
 const LS={cfg:"gp.cfg",cache:"gp.cache",theme:"gp.theme",ui:"gp.ui"};
 const LOG_MAX=1500;
-const ROUTES=["accueil","liste","kanban","bilan","projet"];
+const ROUTES=["accueil","liste","kanban","bilan","projet","archives"];
 
 let cfg=load(LS.cfg)||{owner:"thomasbourderon",repo:"gestion-projets-data",path:"data.json",branch:"main",token:""};
 let ui=Object.assign({scope:"all",showDone:false,open:{},kb:"à faire",period:7,hist:{}},load(LS.ui)||{});
@@ -394,6 +394,9 @@ function pathOf(b){const p=[];let c=b;while(c){p.unshift(c);c=c.parentId?block(c
 function blockLabel(id){const b=block(id);return b?pathOf(b).map(x=>x.name).join(" › "):""}
 function whereLabel(spaceId,blockId){const sp=space(spaceId);return (sp?sp.name:"")+(blockId?" › "+blockLabel(blockId):"")}
 function isArchived(b){return pathOf(b).some(x=>x.status==="terminé")}
+function hasWork(b){if(isArchived(b))return false;const ids=blockIds(b.id);return tasks().some(t=>ids.has(t.blockId)&&!t.parentId&&t.status!=="fait")||blocks().some(x=>ids.has(x.id)&&x.status==="actif"&&(x.nextAction||x.deadline))}
+function inArchives(b){return isArchived(b)||!hasWork(b)}
+function archiveRoots(spId){return blocks().filter(b=>inArchives(b)&&(!spId||b.spaceId===spId)&&!(b.parentId&&block(b.parentId)&&inArchives(block(b.parentId))))}
 function archivedTask(t){const b=t.blockId&&block(t.blockId);return !!(b&&isArchived(b))}
 function prioRank(p){return{haute:0,moyenne:1,basse:2}[p]??1}
 function taskSort(a,b){const da=a.status==="fait",db=b.status==="fait";if(da!==db)return da?1:-1;if((a.due||"z")!==(b.due||"z"))return(a.due||"z")<(b.due||"z")?-1:1;return prioRank(a.priority)-prioRank(b.priority)||(a.order??0)-(b.order??0)}
@@ -445,7 +448,7 @@ function newTask(spaceId,blockId,title,o={}){
   const n=nowIso();
   const t={id:uid("t-"),spaceId,blockId:blockId||null,parentId:o.parentId||null,title,status:"à faire",priority:o.priority||"moyenne",due:o.due||"",notes:"",order:Date.now()+Math.random(),createdAt:n,updatedAt:n,doneAt:"",deleted:false};
   data.tasks.push(t);
-  if(blockId)touch(block(blockId));
+  if(blockId){const b=block(blockId);if(b){for(const x of pathOf(b))if(x.status==="terminé")setBlockStatus(x,"actif");touch(b)}}
   if(!t.parentId)logEv("task.create",t);
   return t;
 }
@@ -491,12 +494,13 @@ function chip(a,v,label,on,extra=""){return`<button class="chip ${on?"on":""}" d
 function scopeBar(){
   const{sp,path}=scopeInfo();
   const cnt=test=>tasks().filter(t=>t.status!=="fait"&&!t.parentId&&!archivedTask(t)&&test(t)).length;
-  let h=`<div class="scopebar"><div class="chips">`+chip("scope","all","Tout",!sp)+spaces().map(s=>chip("scope","sp:"+s.id,`<span class="dot" style="background:${esc(s.color)}"></span>${esc(s.name)} <span class="n">${cnt(t=>t.spaceId===s.id)}</span>`,sp&&sp.id===s.id)).join("")+`</div>`;
+  const nA=archiveRoots(sp&&sp.id).length;
+  let h=`<div class="scopebar"><div class="chips">`+chip("scope","all","Tout",!sp)+spaces().map(s=>chip("scope","sp:"+s.id,`<span class="dot" style="background:${esc(s.color)}"></span>${esc(s.name)} <span class="n">${cnt(t=>t.spaceId===s.id)}</span>`,sp&&sp.id===s.id)).join("")+`<button class="chip ${route.name==="archives"?"on":"muted"}" data-a="goArchives">Archives${nA?` <span class="n">${nA}</span>`:""}</button></div>`;
   if(sp){
     [null,...path.map(b=>b.id)].forEach((pid,i)=>{
-      const kids=childBlocks(sp.id,pid).filter(b=>b.status!=="terminé");
-      if(!kids.length)return;
       const sel=path[i]?path[i].id:null;
+      const kids=childBlocks(sp.id,pid).filter(b=>b.id===sel||hasWork(b));
+      if(!kids.length)return;
       h+=`<div class="chips sub">`+kids.map(b=>{const ids=blockIds(b.id);const n=cnt(t=>ids.has(t.blockId));return`<button class="chip ${b.id===sel?"on":""} ${b.status==="en pause"?"muted":""}" data-a="scope" data-v="b:${b.id}">${esc(b.name)}${n?` <span class="n">${n}</span>`:""}</button>`}).join("")+`</div>`;
     });
   }
@@ -535,7 +539,7 @@ function render(){
   document.querySelectorAll("#tabs a").forEach(a=>a.classList.toggle("on",a.dataset.route===route.name));
   const ae=document.activeElement;
   const keep=ae&&ae.dataset&&ae.dataset.keep&&m.contains(ae)?{k:ae.dataset.keep,s:ae.selectionStart}:null;
-  m.innerHTML=route.name==="projet"?viewBlock(block(route.id)):({accueil:viewHome,liste:viewList,kanban:viewKanban,bilan:viewBilan}[route.name])();
+  m.innerHTML=route.name==="projet"?viewBlock(block(route.id)):({accueil:viewHome,liste:viewList,kanban:viewKanban,bilan:viewBilan,archives:viewArchives}[route.name])();
   if(keep){const el=m.querySelector(`[data-keep="${keep.k}"]`);if(el){el.focus();try{el.setSelectionRange(keep.s,keep.s)}catch(e){}}}
   const st=Object.assign({},ui);delete st.adding;store(LS.ui,st);
 }
@@ -580,7 +584,7 @@ function addRow(dest,ph,depth=0){return`<div class="add-row" style="padding-left
 function treeBlock(b,depth,root){
   const open=root||ui.open[b.id]!==false;
   const all=blockTasksDeep(b.id).filter(t=>!t.parentId),dn=all.filter(t=>t.status==="fait").length;
-  const kids=childBlocks(b.spaceId,b.id).filter(c=>c.status!=="terminé");
+  const kids=childBlocks(b.spaceId,b.id).filter(c=>c.status!=="terminé"&&(ui.showDone||hasWork(c)));
   const dts=directTasks(b.spaceId,b.id).filter(t=>t.status!=="fait"||ui.showDone);
   const has=kids.length||dts.length;
   let h=`<div class="node"><div class="node-h" data-a="openBlock" data-id="${b.id}"><span class="indent" style="width:${depth*18}px"></span>${root?"":`<button class="caret ${open?"open":""} ${has?"":"none"}" data-a="fold" data-id="${b.id}" aria-label="Déplier">▶</button>`}<div class="grow"><div class="name">${esc(b.name)}</div>${b.nextAction?`<div class="sub">→ ${esc(b.nextAction)}</div>`:""}</div><span class="bdg">${statusBadge(b.status)}${prioBadge(b.priority)}${dueBadge(b.deadline,false,b.priority)}</span>${all.length?`<span class="prog hide-m" title="${dn}/${all.length}"><i style="width:${Math.round(dn/all.length*100)}%"></i></span><span class="small muted">${dn}/${all.length}</span>`:""}<button class="plus" data-a="inlineAdd" data-id="${b.id}" title="Ajouter une tâche ici" aria-label="Ajouter une tâche">+</button></div>`;
@@ -598,7 +602,7 @@ function viewList(){
   for(const s of(sp?[sp]:spaces())){
     h+=`<div class="card" style="margin-bottom:14px"><div class="space-h"><span class="dot" style="background:${esc(s.color)}"></span><span class="grow">${esc(s.name)}</span></div>`;
     for(const t of directTasks(s.id,null)){if(t.status==="fait"&&!ui.showDone)continue;h+=`<div class="node">${treeTask(t,0)}</div>`}
-    for(const b of childBlocks(s.id,null)){if(b.status==="terminé")continue;h+=treeBlock(b,0,false)}
+    for(const b of childBlocks(s.id,null)){if(b.status==="terminé"||(!ui.showDone&&!hasWork(b)))continue;h+=treeBlock(b,0,false)}
     h+=`<div class="node">${addRow("sp:"+s.id,`Tâche directe dans ${s.name}…`)}</div></div>`;
   }
   return h;
@@ -649,9 +653,26 @@ function viewBilan(){
   if(B.finished.length)L+=section("sec-fin","Projets terminés sur la période",B.finished.map(b=>blockRow(b,whereLabel(b.spaceId,b.parentId||null))).join(""));
   let R=section("sec-prog","Projets qui ont avancé",B.progressed.map(b=>{const a=blockTasksDeep(b.id).filter(t=>!t.parentId),d=a.filter(t=>t.status==="fait").length;return blockRow(b,b.nextAction?"→ "+b.nextAction:whereLabel(b.spaceId,b.parentId||null),a.length?`<span class="prog" title="${d}/${a.length}"><i style="width:${Math.round(d/a.length*100)}%"></i></span><span class="small muted">${d}/${a.length}</span>`:"")}).join("")||`<div class="empty">Rien n'a bougé sur la période.</div>`);
   R+=section("sec-notes","Notes de journal & actions faites",B.nextDone.map(e=>`<div class="item" data-a="openBlock" data-id="${e.blockId}"><div class="t"><div>${esc(e.text||"")}</div><div class="sub">${fmtDate(e.at)} · ${esc(blockLabel(e.blockId))} · prochaine action faite</div></div></div>`).join("")+B.notes.map(n=>`<div class="item" data-a="openBlock" data-id="${n.b.id}"><div class="t"><div style="white-space:pre-wrap">${esc(n.j.text)}</div><div class="sub">${fmtDate(n.j.date)} · ${esc(blockLabel(n.b.id))}</div></div></div>`).join("")||`<div class="empty">Aucune note sur la période.</div>`);
-  const arch=blocks().filter(b=>b.status==="terminé"&&inScopeBlock(b)).sort((a,b)=>a.updatedAt<b.updatedAt?1:-1);
-  const archH=section("sec-arch",`Archive · projets terminés <span class="badge">${arch.length}</span>`,arch.map(b=>blockRow(b,`${whereLabel(b.spaceId,b.parentId||null)} · ${fmtDate(b.updatedAt)}`,`<button class="btn sm" data-a="reopen" data-id="${b.id}">Réactiver</button>`)).join("")||`<div class="empty">Aucun projet terminé. Passe un bloc en « Terminé » pour l'archiver.</div>`);
+  const archH=`<div class="row" style="margin-top:20px"><button class="btn" data-a="goArchives">Voir les archives (${archiveRoots().length})</button></div>`;
   return h+`<div class="grid2"><div>${L}</div><div>${R}</div></div>${archH}`;
+}
+function viewArchives(){
+  const{sp}=scopeInfo();
+  const roots=archiveRoots(sp&&sp.id).sort((a,b)=>lastActivity(a)<lastActivity(b)?1:-1);
+  const done=roots.filter(isArchived),idle=roots.filter(b=>!isArchived(b));
+  const add=b=>`<button class="btn sm" data-a="archAdd" data-id="${b.id}">+ Tâche</button>`;
+  const sub=b=>{const a=blockTasksDeep(b.id).filter(t=>!t.parentId);return`${whereLabel(b.spaceId,b.parentId||null)}${a.length?` · ${a.filter(t=>t.status==="fait").length}/${a.length} faites`:""} · ${fmtDate(lastActivity(b))}`};
+  let h=scopeBar()+`<p class="small muted" style="margin:0 0 6px">Ici sont rangés les projets terminés et ceux sans tâche en cours. Ajoute-leur une tâche : ils reviennent tout seuls dans les boutons du haut.</p>`;
+  h+=section("sec-idle",`Sans tâche en cours <span class="badge">${idle.length}</span>`,idle.map(b=>blockRow(b,sub(b),add(b))).join("")||`<div class="empty">Aucun.</div>`);
+  h+=section("sec-done",`Terminés <span class="badge">${done.length}</span>`,done.map(b=>blockRow(b,sub(b),`<div class="row nowrap">${add(b)}<button class="btn sm" data-a="reopen" data-id="${b.id}">Réactiver</button></div>`)).join("")||`<div class="empty">Aucun projet terminé.</div>`);
+  return h;
+}
+function addTaskModal(id){
+  const b=block(id);
+  openModal(`<div class="modal-h"><h3 class="grow">Nouvelle tâche · ${esc(b.name)}</h3><button class="x big" data-a="close" aria-label="Fermer">×</button></div>
+  <input class="input" id="atText" placeholder="Ta nouvelle tâche…" enterkeyhint="done">
+  <div class="row foot"><span class="grow"></span><button class="btn" data-a="close">Annuler</button><button class="btn primary" data-a="atSave" data-id="${id}">Ajouter</button></div>`,{k:"addTask"});
+  setTimeout(()=>document.getElementById("atText")?.focus(),60);
 }
 function bilanText(){
   const B=bilanData();const lines=[];
@@ -869,6 +890,9 @@ document.addEventListener("click",e=>{
     case"kb":ui.kb=v;render();break;
     case"period":ui.period=+v;render();break;
     case"copyBilan":{const txt=bilanText();(navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(()=>toast("Bilan copié")).catch(()=>{const ta=document.createElement("textarea");ta.value=txt;document.body.appendChild(ta);ta.select();document.execCommand("copy");ta.remove();toast("Bilan copié")});break}
+    case"goArchives":go("#/archives");break;
+    case"archAdd":addTaskModal(id);break;
+    case"atSave":{const v2=document.getElementById("atText").value.trim();if(!v2){toast("Écris la tâche d'abord");break}const x=block(id);const was=isArchived(x);const before=pathOf(x).filter(y=>y.status==="terminé");const undo=snap([...before]);const t=newTask(x.spaceId,x.id,v2);queueSave();closeModal();toast(was?`Tâche ajoutée · ${x.name} est réactivé`:`Tâche ajoutée · ${x.name} revient dans les boutons`,()=>{undo();t.deleted=true;touch(t);queueSave();render()});break}
     case"reopen":{const x=block(id);const undo=snap([x]);setBlockStatus(x,"actif");queueSave();render();toast("Projet réactivé",undo);break}
     case"pauseBlock":{const x=block(id);const undo=snap([x]);setBlockStatus(x,"en pause");queueSave();render();toast("Projet mis en pause",undo);break}
     case"nextDone":nextDone(block(id));break;
@@ -943,6 +967,7 @@ document.addEventListener("keydown",e=>{
   if(el.id==="lnUrl"){document.querySelector('[data-a="addLink"]').click();return}
   if(el.id==="suTok"){document.querySelector('[data-a="suSave"]').click();return}
   if(el.id==="nbName"){document.querySelector('[data-a="nbSave"]').click();return}
+  if(el.id==="atText"){document.querySelector('[data-a="atSave"]').click();return}
   if(el.id==="trText"){document.querySelector('[data-a="trSave"]').click();return}
   if(el.id==="newSpace"){document.querySelector('[data-a="addSpace"]').click();return}
   if(el.id==="q"){const f=document.querySelector("#qres [data-a]");if(f)f.click();return}
